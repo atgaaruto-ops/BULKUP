@@ -1,6 +1,14 @@
 {
   "indexes": [
     {
+      "collectionGroup": "foodLogs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "dateKey", "order": "ASCENDING" },
+        { "fieldPath": "loggedAt", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "mealLogs",
       "queryScope": "COLLECTION",
       "fields": [

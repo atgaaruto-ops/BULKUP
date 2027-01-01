@@ -16,24 +16,20 @@ import {
 } from "recharts";
 import { Plus, Scale, TrendingUp, Dumbbell, CheckSquare, Loader2, LogIn } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
-import {
-  addWeightLog,
-  getDailyMetricsInRange,
-  getMealLogsInRange,
-} from "@/lib/firebase/firestore";
+import { getDailyMetricsInRange, addWeightLog } from "@/lib/firebase/firestore";
+import { getFoodLogsInRange } from "@/lib/firebase/food-logs";
+import type { FoodLogDocument } from "@/lib/nutrition/schemas";
 import {
   HABIT_DEFINITIONS,
   type DailyMetrics,
-  type MealLog,
   type ProgressRange,
 } from "@/lib/types";
 import {
-  formatCompactDate,
-  formatNumber,
-  getDateRangeKeys,
-  getOffsetDateKey,
-  roundMacro,
-} from "@/lib/utils";
+  formatKolkataCompactDate,
+  getKolkataDateRangeKeys,
+  offsetKolkataDateKey,
+} from "@/lib/date";
+import { formatNumber, roundMacro } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -56,7 +52,7 @@ const RANGE_OPTIONS: { id: ProgressRange; label: string; days: number }[] = [
 export function ProgressScreen() {
   const { user, profile, todayKey, weightLogs, refreshTodayData } = useAuth();
   const [range, setRange] = React.useState<ProgressRange>("week");
-  const [meals, setMeals] = React.useState<MealLog[]>([]);
+  const [logs, setLogs] = React.useState<FoodLogDocument[]>([]);
   const [metricsList, setMetricsList] = React.useState<DailyMetrics[]>([]);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -68,7 +64,7 @@ export function ProgressScreen() {
 
   const activeRange = RANGE_OPTIONS.find((r) => r.id === range) || RANGE_OPTIONS[0];
   const startKey = React.useMemo(
-    () => getOffsetDateKey(todayKey, -(activeRange.days - 1)),
+    () => offsetKolkataDateKey(todayKey, -(activeRange.days - 1)),
     [todayKey, activeRange.days]
   );
 
@@ -76,19 +72,19 @@ export function ProgressScreen() {
     let cancelled = false;
     async function load() {
       if (!user) {
-        setMeals([]);
+        setLogs([]);
         setMetricsList([]);
         return;
       }
       setLoading(true);
       setError(null);
       try {
-        const [rangeMeals, rangeMetrics] = await Promise.all([
-          getMealLogsInRange(user.uid, startKey, todayKey),
+        const [rangeLogs, rangeMetrics] = await Promise.all([
+          getFoodLogsInRange(user.uid, startKey, todayKey),
           getDailyMetricsInRange(user.uid, startKey, todayKey),
         ]);
         if (!cancelled) {
-          setMeals(rangeMeals);
+          setLogs(rangeLogs);
           setMetricsList(rangeMetrics);
         }
       } catch (err) {
@@ -113,7 +109,7 @@ export function ProgressScreen() {
       .filter((w) => w.dateKey >= startKey && w.dateKey <= todayKey)
       .map((w) => ({
         dateKey: w.dateKey,
-        label: formatCompactDate(w.dateKey),
+        label: formatKolkataCompactDate(w.dateKey),
         weight: w.weightKg,
       }));
   }, [weightLogs, startKey, todayKey]);
@@ -126,16 +122,16 @@ export function ProgressScreen() {
         )
       : null;
 
-  // Daily nutrition aggregation
+  // Daily nutrition aggregation from users/{uid}/foodLogs
   const nutritionSeries = React.useMemo(() => {
     const byDate = new Map<string, { calories: number; protein: number; carbs: number; fat: number }>();
-    for (const m of meals) {
-      const current = byDate.get(m.dateKey) || { calories: 0, protein: 0, carbs: 0, fat: 0 };
-      current.calories += Number(m.calories) || 0;
-      current.protein += Number(m.proteinG) || 0;
-      current.carbs += Number(m.carbsG) || 0;
-      current.fat += Number(m.fatG) || 0;
-      byDate.set(m.dateKey, current);
+    for (const log of logs) {
+      const current = byDate.get(log.dateKey) || { calories: 0, protein: 0, carbs: 0, fat: 0 };
+      current.calories += Number(log.totalCalories) || 0;
+      current.protein += Number(log.totalProtein) || 0;
+      current.carbs += Number(log.totalCarbs) || 0;
+      current.fat += Number(log.totalFat) || 0;
+      byDate.set(log.dateKey, current);
     }
 
     if (range === "year") {
@@ -161,16 +157,16 @@ export function ProgressScreen() {
         });
     }
 
-    const keys = getDateRangeKeys(todayKey, range === "week" ? 7 : 30);
+    const keys = getKolkataDateRangeKeys(todayKey, range === "week" ? 7 : 30);
     return keys.map((k) => {
       const v = byDate.get(k) || { calories: 0, protein: 0, carbs: 0, fat: 0 };
       return {
-        label: range === "week" ? formatCompactDate(k) : k.slice(8),
+        label: range === "week" ? formatKolkataCompactDate(k) : k.slice(8),
         calories: Math.round(v.calories),
         protein: Math.round(v.protein),
       };
     });
-  }, [meals, range, todayKey]);
+  }, [logs, range, todayKey]);
 
   const loggedDays = nutritionSeries.filter((d) => d.calories > 0);
   const avgCalories = loggedDays.length
@@ -548,7 +544,7 @@ export function ProgressScreen() {
           <DialogHeader>
             <DialogTitle>Log today&apos;s weight</DialogTitle>
             <DialogDescription>
-              Saved privately to your weight history for {formatCompactDate(todayKey)}.
+              Saved privately to your weight history for {formatKolkataCompactDate(todayKey)}.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSaveWeight} className="space-y-4">

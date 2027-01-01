@@ -24,14 +24,14 @@ import {
   MEAL_SECTIONS,
   type HabitKey,
 } from "@/lib/types";
+import { sumFoodLogs } from "@/lib/firebase/food-logs";
+import { formatKolkataDisplayDate, getKolkataHour } from "@/lib/date";
 import {
   calcPercent,
   clampPercent,
-  formatDisplayDate,
   formatNumber,
   getGreeting,
   roundMacro,
-  sumMealMacros,
 } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -44,7 +44,7 @@ const emptySubscribe = () => () => {};
 function useClientGreeting(): string {
   const hour = React.useSyncExternalStore(
     emptySubscribe,
-    () => new Date().getHours(),
+    () => getKolkataHour(new Date()),
     () => 9
   );
   return getGreeting(hour);
@@ -56,7 +56,7 @@ export function HomeDashboard() {
     user,
     profile,
     todayKey,
-    todayMeals,
+    todayFoodLogs,
     todayMetrics,
     authLoading,
     dataLoading,
@@ -67,7 +67,7 @@ export function HomeDashboard() {
   const [habitBusy, setHabitBusy] = React.useState<HabitKey | null>(null);
   const [actionError, setActionError] = React.useState<string | null>(null);
 
-  const totals = React.useMemo(() => sumMealMacros(todayMeals), [todayMeals]);
+  const totals = React.useMemo(() => sumFoodLogs(todayFoodLogs), [todayFoodLogs]);
   const caloriePct = clampPercent(totals.calories, profile.calorieGoal);
 
   const completedHabits = React.useMemo(
@@ -83,11 +83,11 @@ export function HomeDashboard() {
 
   const mealBuckets = React.useMemo(() => {
     return MEAL_SECTIONS.map((meta) => {
-      const items = todayMeals.filter((m) => m.mealType === meta.id);
-      const sum = sumMealMacros(items);
-      return { meta, items, sum };
+      const logs = todayFoodLogs.filter((m) => m.mealType === meta.id);
+      const sum = sumFoodLogs(logs);
+      return { meta, logs, sum };
     });
-  }, [todayMeals]);
+  }, [todayFoodLogs]);
 
   async function handleHydrationChange(deltaMl: number) {
     if (!user) return;
@@ -144,7 +144,7 @@ export function HomeDashboard() {
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
-            <span>{formatDisplayDate(todayKey)}</span>
+            <span>{formatKolkataDisplayDate(todayKey)} (IST)</span>
             <span className="h-1 w-1 rounded-full bg-[var(--text-muted)]" />
             <span className="inline-flex items-center gap-1 text-[var(--accent-lime)]">
               <Leaf className="h-3 w-3" />
@@ -222,7 +222,7 @@ export function HomeDashboard() {
               <span className="h-2 w-2 rounded-full bg-[var(--accent-lime)]" />
               {!user
                 ? "Sign in to sync your daily logs"
-                : todayMeals.length === 0
+                : todayFoodLogs.length === 0
                   ? "No meals logged yet today"
                   : `${caloriePct}% of daily target reached`}
             </span>
@@ -256,21 +256,21 @@ export function HomeDashboard() {
             <div className="grid w-full flex-1 grid-cols-3 gap-3">
               <MacroCard
                 label="Protein"
-                value={totals.proteinG}
+                value={totals.protein}
                 goal={profile.proteinGoalG}
                 color="var(--macro-protein)"
                 icon={<Dumbbell className="h-3.5 w-3.5" />}
               />
               <MacroCard
                 label="Carbs"
-                value={totals.carbsG}
+                value={totals.carbs}
                 goal={profile.carbsGoalG}
                 color="var(--macro-carbs)"
                 icon={<Wheat className="h-3.5 w-3.5" />}
               />
               <MacroCard
                 label="Fats"
-                value={totals.fatG}
+                value={totals.fat}
                 goal={profile.fatGoalG}
                 color="var(--macro-fat)"
                 icon={<CircleDot className="h-3.5 w-3.5" />}
@@ -280,9 +280,9 @@ export function HomeDashboard() {
 
           <div className="mt-4 grid grid-cols-2 gap-3 border-t border-[var(--border-subtle)] pt-4">
             <div className="flex items-center justify-between rounded-2xl bg-[var(--bg-surface-elevated)] px-4 py-3 border border-[var(--border-subtle)]">
-              <span className="text-xs text-[var(--text-secondary)]">Fiber logged</span>
+              <span className="text-xs text-[var(--text-secondary)]">Fibre logged</span>
               <span className="num-tabular text-sm font-semibold text-[var(--text-primary)]">
-                {roundMacro(totals.fiberG)} g
+                {roundMacro(totals.fibre)} g
               </span>
             </div>
             <div className="flex items-center justify-between rounded-2xl bg-[var(--bg-surface-elevated)] px-4 py-3 border border-[var(--border-subtle)]">
@@ -311,8 +311,8 @@ export function HomeDashboard() {
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {mealBuckets.map(({ meta, items, sum }) => {
-              const hasItems = items.length > 0;
+            {mealBuckets.map(({ meta, logs, sum }) => {
+              const hasItems = logs.length > 0;
               return (
                 <Link
                   key={meta.id}
@@ -348,8 +348,8 @@ export function HomeDashboard() {
                           </span>
                         </p>
                         <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                          {items.length} {items.length === 1 ? "item" : "items"} ·{" "}
-                          {roundMacro(sum.proteinG)}g P
+                          {sum.itemCount} {sum.itemCount === 1 ? "item" : "items"} ·{" "}
+                          {roundMacro(sum.protein)}g P
                         </p>
                       </>
                     ) : (

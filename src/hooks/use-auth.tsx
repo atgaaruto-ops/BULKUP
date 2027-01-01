@@ -15,22 +15,22 @@ import {
   createDefaultProfile,
   ensureUserProfile,
   getDailyMetrics,
-  getMealLogsByDate,
   getWeightLogs,
   saveHabitState,
   saveHydration,
   saveUserProfile,
 } from "@/lib/firebase/firestore";
+import { getFoodLogsByDate } from "@/lib/firebase/food-logs";
+import type { FoodLogDocument } from "@/lib/nutrition/schemas";
 import {
   DEFAULT_HABITS,
   DEFAULT_PROFILE_GOALS,
   type DailyMetrics,
   type HabitKey,
-  type MealLog,
   type UserProfile,
   type WeightLog,
 } from "@/lib/types";
-import { getDateKey } from "@/lib/utils";
+import { getKolkataDateKey } from "@/lib/date";
 
 interface AuthContextValue {
   firebaseConfigured: boolean;
@@ -40,7 +40,7 @@ interface AuthContextValue {
   dataLoading: boolean;
   dataError: string | null;
   todayKey: string;
-  todayMeals: MealLog[];
+  todayFoodLogs: FoodLogDocument[];
   todayMetrics: DailyMetrics;
   weightLogs: WeightLog[];
   signIn: (email: string, password: string) => Promise<void>;
@@ -64,18 +64,18 @@ function makeEmptyMetrics(dateKey: string, goalMl: number): DailyMetrics {
   };
 }
 
-const AuthContext = React.createContext<AuthContextValue | null>(null);
-
 const emptySubscribe = () => () => {};
 const FALLBACK_DATE_KEY = "2026-01-01";
 
 function useTodayKey(): string {
   return React.useSyncExternalStore(
     emptySubscribe,
-    () => getDateKey(new Date()),
+    () => getKolkataDateKey(new Date()),
     () => FALLBACK_DATE_KEY
   );
 }
+
+const AuthContext = React.createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const firebaseConfigured = React.useMemo(() => isFirebaseConfigured(), []);
@@ -85,7 +85,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authLoading, setAuthLoading] = React.useState<boolean>(firebaseConfigured);
   const [dataLoading, setDataLoading] = React.useState<boolean>(false);
   const [dataError, setDataError] = React.useState<string | null>(null);
-  const [todayMeals, setTodayMeals] = React.useState<MealLog[]>([]);
+  const [todayFoodLogs, setTodayFoodLogs] = React.useState<FoodLogDocument[]>([]);
   const [todayMetrics, setTodayMetrics] = React.useState<DailyMetrics>(() =>
     makeEmptyMetrics(todayKey, DEFAULT_PROFILE_GOALS.hydrationGoalMl)
   );
@@ -103,12 +103,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         );
         setProfile(loadedProfile);
 
-        const [meals, metrics, weights] = await Promise.all([
-          getMealLogsByDate(activeUser.uid, todayKey),
+        const [logs, metrics, weights] = await Promise.all([
+          getFoodLogsByDate(activeUser.uid, todayKey),
           getDailyMetrics(activeUser.uid, todayKey, loadedProfile.hydrationGoalMl),
           getWeightLogs(activeUser.uid),
         ]);
-        setTodayMeals(meals);
+        setTodayFoodLogs(logs);
         setTodayMetrics(metrics);
         setWeightLogs(weights);
       } catch (err) {
@@ -150,7 +150,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await loadUserData(firebaseUser);
       } else {
         setProfile(EMPTY_PROFILE);
-        setTodayMeals([]);
+        setTodayFoodLogs([]);
         setTodayMetrics(
           makeEmptyMetrics(todayKey, DEFAULT_PROFILE_GOALS.hydrationGoalMl)
         );
@@ -280,7 +280,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       dataLoading,
       dataError,
       todayKey,
-      todayMeals,
+      todayFoodLogs,
       todayMetrics,
       weightLogs,
       signIn,
@@ -300,7 +300,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       dataLoading,
       dataError,
       todayKey,
-      todayMeals,
+      todayFoodLogs,
       todayMetrics,
       weightLogs,
       signIn,

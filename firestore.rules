@@ -47,6 +47,24 @@ rules_version = '2';
 //   - createdAt: timestamp or ISO date string (optional, immutable once set)
 //   - updatedAt: timestamp or ISO date string (optional)
 //
+// Collection: users/{uid}/foodLogs
+// Document ID: {logId} (auto-generated or client-assigned)
+// Fields:
+//   - id: string (optional, must match logId, immutable once set)
+//   - mealType: string (required, enum: 'breakfast', 'lunch', 'evening_snack', 'dinner')
+//   - description: string (required, 0..1000 chars)
+//   - loggedAt: timestamp or ISO date string (required)
+//   - dateKey: string (required, YYYY-MM-DD)
+//   - items: list (required, 1..50 items)
+//   - totalCalories: number (required, 0..20000)
+//   - totalProtein: number (required, 0..1500)
+//   - totalCarbs: number (required, 0..3000)
+//   - totalFat: number (required, 0..1500)
+//   - totalFibre: number (required, 0..500)
+//   - nutritionStatus: string (required, enum: 'verified', 'estimate', 'mixed', 'manual', 'needs_review')
+//   - createdAt: timestamp or ISO date string (optional, immutable once set)
+//   - updatedAt: timestamp or ISO date string (optional)
+//
 // Collection: users/{uid}/dailyMetrics
 // Document ID: {dateKey} (YYYY-MM-DD)
 // Fields:
@@ -265,6 +283,56 @@ service cloud.firestore {
              isValidOptionalTimestampOrDate(data, 'updatedAt');
     }
 
+    // Validate /users/{uid}/foodLogs/{logId} document
+    function isValidFoodLog(data, logId) {
+      return hasOnlyAllowedFields([
+               'id',
+               'mealType',
+               'description',
+               'loggedAt',
+               'dateKey',
+               'items',
+               'totalCalories',
+               'totalProtein',
+               'totalCarbs',
+               'totalFat',
+               'totalFibre',
+               'nutritionStatus',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'mealType',
+               'description',
+               'loggedAt',
+               'dateKey',
+               'items',
+               'totalCalories',
+               'totalProtein',
+               'totalCarbs',
+               'totalFat',
+               'totalFibre',
+               'nutritionStatus'
+             ]) &&
+             (!('id' in data) || (data.id is string && data.id == logId)) &&
+             data.mealType in ['breakfast', 'lunch', 'evening_snack', 'dinner'] &&
+             data.description is string &&
+             data.description.size() <= 1000 &&
+             isValidTimestampOrDateString(data.loggedAt) &&
+             isValidDateKey(data.dateKey) &&
+             data.items is list &&
+             data.items.size() >= 1 &&
+             data.items.size() <= 50 &&
+             isNumberInRange(data.totalCalories, 0, 20000) &&
+             isNumberInRange(data.totalProtein, 0, 1500) &&
+             isNumberInRange(data.totalCarbs, 0, 3000) &&
+             isNumberInRange(data.totalFat, 0, 1500) &&
+             isNumberInRange(data.totalFibre, 0, 500) &&
+             data.nutritionStatus in ['verified', 'estimate', 'mixed', 'manual', 'needs_review'] &&
+             isValidOptionalTimestampOrDate(data, 'createdAt') &&
+             isValidOptionalTimestampOrDate(data, 'updatedAt');
+    }
+
     // Validate /users/{uid}/dailyMetrics/{dateKey} document
     // Note: Optional numeric/map fields allow merge-based partial creates & updates
     // (e.g. logging hydration before toggling any habits for the day).
@@ -328,6 +396,17 @@ service cloud.firestore {
         allow create: if isOwner(uid) && isValidMealLog(request.resource.data);
         allow update: if isOwner(uid) &&
                          isValidMealLog(request.resource.data) &&
+                         isImmutableFieldUnchanged('createdAt');
+        allow delete: if isOwner(uid);
+      }
+
+      // Phase 2 structured food logs (supports owner queries with where/orderBy/limit)
+      match /foodLogs/{logId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidFoodLog(request.resource.data, logId);
+        allow update: if isOwner(uid) &&
+                         isValidFoodLog(request.resource.data, logId) &&
+                         isImmutableFieldUnchanged('id') &&
                          isImmutableFieldUnchanged('createdAt');
         allow delete: if isOwner(uid);
       }
