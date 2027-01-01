@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { createFoodLog } from "@/lib/firebase/food-logs";
+import { updatePlannedMealTask } from "@/lib/firebase/planner";
 import { computeLogTotals } from "@/lib/nutrition/calculator";
 import type {
   ConfirmationItemDraft,
@@ -68,6 +69,9 @@ export function FoodLogScreen() {
 
   const initialMeal = searchParams.get("meal") as MealType | null;
   const initialDate = searchParams.get("date");
+  const planTaskId = searchParams.get("planTaskId");
+  const planDate = searchParams.get("planDate");
+  const prefillText = searchParams.get("prefill");
 
   const [dateKey, setDateKey] = React.useState(initialDate || todayKey);
   const [mealType, setMealType] = React.useState<MealType>(
@@ -75,7 +79,7 @@ export function FoodLogScreen() {
       ? initialMeal
       : "lunch"
   );
-  const [description, setDescription] = React.useState("");
+  const [description, setDescription] = React.useState(prefillText || "");
 
   // Parsing / confirmation flow
   const [parsing, setParsing] = React.useState(false);
@@ -261,12 +265,18 @@ export function FoodLogScreen() {
     setSaving(true);
     setSaveError(null);
     try {
-      await createFoodLog(user.uid, {
+      const savedLog = await createFoodLog(user.uid, {
         mealType,
         description: description.trim() || sanitizedItems.map((i) => i.foodName).join(", "),
         dateKey,
         items: sanitizedItems,
       });
+      if (planTaskId && planDate) {
+        await updatePlannedMealTask(user.uid, planDate, planTaskId, {
+          status: "completed",
+          linkedFoodLogId: savedLog.id,
+        });
+      }
       await refreshTodayData();
       setSavedNotice(
         `Saved ${sanitizedItems.length} ${sanitizedItems.length === 1 ? "item" : "items"} (${formatNumber(liveTotals.totalCalories)} kcal) to ${formatKolkataDisplayDate(dateKey)}.`

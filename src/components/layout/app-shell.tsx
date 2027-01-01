@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   Home,
   UtensilsCrossed,
+  CalendarDays,
   Plus,
   TrendingUp,
   User,
@@ -19,6 +20,7 @@ import { useAuth } from "@/hooks/use-auth";
 
 const SIDEBAR_ITEMS = [
   { href: "/", label: "Home", icon: Home },
+  { href: "/plan", label: "Plan", icon: CalendarDays },
   { href: "/meals", label: "Meals", icon: UtensilsCrossed },
   { href: "/progress", label: "Progress", icon: TrendingUp },
   { href: "/profile", label: "Profile", icon: User },

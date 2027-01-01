@@ -17,8 +17,26 @@ import {
   Circle,
   UtensilsCrossed,
   LogIn,
+  CalendarDays,
+  Clock,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
+import {
+  getDailyPlan,
+  getHabitCompletionsInRange,
+  getHabits,
+} from "@/lib/firebase/planner";
+import {
+  getHabitCompletionPercent,
+  getKolkataTimeHHMM,
+  getNextScheduledMeal,
+} from "@/lib/planner/logic";
+import type {
+  DailyPlanSummary,
+  HabitCompletionDocument,
+  HabitDocument,
+  PlannedMealTask,
+} from "@/lib/planner/schemas";
 import {
   HABIT_DEFINITIONS,
   MEAL_SECTIONS,
@@ -66,6 +84,49 @@ export function HomeDashboard() {
   const [hydrationBusy, setHydrationBusy] = React.useState(false);
   const [habitBusy, setHabitBusy] = React.useState<HabitKey | null>(null);
   const [actionError, setActionError] = React.useState<string | null>(null);
+  const [todayPlan, setTodayPlan] = React.useState<DailyPlanSummary | null>(null);
+  const [planTasks, setPlanTasks] = React.useState<PlannedMealTask[]>([]);
+  const [plannerHabits, setPlannerHabits] = React.useState<HabitDocument[]>([]);
+  const [plannerCompletions, setPlannerCompletions] = React.useState<HabitCompletionDocument[]>([]);
+
+  const currentTimeHHMM = React.useSyncExternalStore(
+    emptySubscribe,
+    () => getKolkataTimeHHMM(new Date()),
+    () => "09:00"
+  );
+
+  React.useEffect(() => {
+    let cancelled = false;
+    if (!user) return;
+    Promise.all([
+      getDailyPlan(user.uid, todayKey),
+      getHabits(user.uid),
+      getHabitCompletionsInRange(user.uid, todayKey, todayKey),
+    ])
+      .then(([res, h, c]) => {
+        if (!cancelled) {
+          setTodayPlan(res.plan);
+          setPlanTasks(res.tasks);
+          setPlannerHabits(h);
+          setPlannerCompletions(c);
+        }
+      })
+      .catch(() => {
+        // Non-fatal: planner summary card degrades cleanly
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, todayKey]);
+
+  const nextScheduledMeal = React.useMemo(
+    () => getNextScheduledMeal(planTasks, currentTimeHHMM),
+    [planTasks, currentTimeHHMM]
+  );
+  const plannerHabitSummary = React.useMemo(
+    () => getHabitCompletionPercent(plannerHabits, plannerCompletions, todayKey),
+    [plannerHabits, plannerCompletions, todayKey]
+  );
 
   const totals = React.useMemo(() => sumFoodLogs(todayFoodLogs), [todayFoodLogs]);
   const caloriePct = clampPercent(totals.calories, profile.calorieGoal);
@@ -290,6 +351,79 @@ export function HomeDashboard() {
               <span className="num-tabular text-sm font-semibold text-[var(--accent-lime)]">
                 {totals.itemCount}
               </span>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Today's Meal Plan Summary (Phase 3 — clearly separate from consumed food logs) */}
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2">
+            <CalendarDays className="h-4 w-4 text-[var(--accent-lime)]" />
+            Today&apos;s Meal Plan
+          </CardTitle>
+          <Link
+            href="/plan"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-lime)] hover:text-[var(--accent-lime-bright)]"
+          >
+            Open planner <ChevronRight className="h-3.5 w-3.5" />
+          </Link>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] p-3.5">
+              <p className="text-[11px] font-medium text-[var(--text-muted)]">
+                Next scheduled
+              </p>
+              {nextScheduledMeal ? (
+                <>
+                  <p className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
+                    <Clock className="h-3.5 w-3.5 text-[var(--accent-lime)]" />
+                    {nextScheduledMeal.scheduledTime}
+                  </p>
+                  <p className="truncate text-xs text-[var(--text-secondary)]">
+                    {nextScheduledMeal.title}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-1 text-xs text-[var(--text-muted)]">
+                  {user ? "No pending meals planned" : "Sign in to schedule"}
+                </p>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] p-3.5">
+              <p className="text-[11px] font-medium text-[var(--text-muted)]">
+                Meals status
+              </p>
+              <p className="num-tabular mt-1 text-lg font-bold text-[var(--text-primary)]">
+                {todayPlan?.completedCount ?? 0} done
+                <span className="ml-2 text-xs font-medium text-[var(--text-secondary)]">
+                  · {todayPlan?.pendingCount ?? 0} pending
+                </span>
+              </p>
+              {todayPlan && todayPlan.plannedCalories > 0 && (
+                <p className="num-tabular mt-0.5 text-[11px] text-[var(--text-muted)]">
+                  Planned est: {formatNumber(todayPlan.plannedCalories)} kcal
+                </p>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] p-3.5">
+              <p className="text-[11px] font-medium text-[var(--text-muted)]">
+                Planner habits
+              </p>
+              <p className="num-tabular mt-1 text-lg font-bold text-[var(--accent-lime)]">
+                {plannerHabitSummary.scheduled > 0
+                  ? `${plannerHabitSummary.completed}/${plannerHabitSummary.scheduled}`
+                  : "—"}
+              </p>
+              <p className="num-tabular text-[11px] text-[var(--text-muted)]">
+                {plannerHabitSummary.scheduled > 0
+                  ? `${plannerHabitSummary.percent}% completed today`
+                  : "Set up habits in Plan"}
+              </p>
             </div>
           </div>
         </CardContent>

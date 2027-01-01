@@ -83,6 +83,88 @@ rules_version = '2';
 //   - createdAt: timestamp or ISO date string (optional, immutable once set)
 //   - updatedAt: timestamp or ISO date string (optional)
 //
+// Collection: users/{uid}/dailyPlans
+// Document ID: {planId} (YYYY-MM-DD)
+// Fields:
+//   - dateKey: string (required, must match planId and YYYY-MM-DD, immutable)
+//   - customCategories: list (optional, <= 20 items)
+//   - plannedCalories: number (optional, 0..25000)
+//   - plannedProtein: number (optional, 0..2000)
+//   - plannedCarbs: number (optional, 0..4000)
+//   - plannedFat: number (optional, 0..2000)
+//   - completedCount: number (optional, 0..100)
+//   - pendingCount: number (optional, 0..100)
+//   - skippedCount: number (optional, 0..100)
+//   - rescheduledCount: number (optional, 0..100)
+//   - totalCount: number (optional, 0..100)
+//   - notes: string (optional, <= 500 chars)
+//   - createdAt: timestamp or ISO date string (optional, immutable once set)
+//   - updatedAt: timestamp or ISO date string (optional)
+//
+// Collection: users/{uid}/dailyPlans/{planId}/tasks
+// Document ID: {taskId} (auto-generated or client-assigned)
+// Fields:
+//   - id: string (optional, must match taskId, immutable once set)
+//   - dateKey: string (required, YYYY-MM-DD)
+//   - title: string (required, 1..140 chars)
+//   - category: string (required, 1..60 chars)
+//   - scheduledTime: string (required, HH:MM 24-hour format)
+//   - description: string (optional, <= 500 chars)
+//   - plannedItems: list (optional, <= 50 items)
+//   - estimatedCalories: number (optional, 0..15000)
+//   - estimatedProtein: number (optional, 0..1000)
+//   - estimatedCarbs: number (optional, 0..2000)
+//   - estimatedFat: number (optional, 0..1000)
+//   - estimatedFibre: number (optional, 0..300)
+//   - notes: string (optional, <= 500 chars)
+//   - status: string (required, enum: 'pending', 'completed', 'skipped', 'rescheduled')
+//   - rescheduledToDateKey: string or null (optional, YYYY-MM-DD)
+//   - linkedFoodLogId: string or null (optional, <= 120 chars)
+//   - createdAt: timestamp or ISO date string (optional, immutable once set)
+//   - updatedAt: timestamp or ISO date string (optional)
+//
+// Collection: users/{uid}/habits
+// Document ID: {habitId} (auto-generated or client-assigned)
+// Fields:
+//   - id: string (optional, must match habitId, immutable once set)
+//   - name: string (required, 1..100 chars)
+//   - description: string (optional, <= 300 chars)
+//   - icon: string (optional, 1..40 chars)
+//   - preferredTime: string or null (optional, <= 10 chars)
+//   - active: bool (required)
+//   - recurrenceType: string (required, enum: 'daily', 'weekdays', 'custom')
+//   - weekdays: list (optional, <= 7 items)
+//   - isDefault: bool (optional)
+//   - createdAt: timestamp or ISO date string (optional, immutable once set)
+//   - updatedAt: timestamp or ISO date string (optional)
+//
+// Collection: users/{uid}/habitCompletions
+// Document ID: {completionId} (auto-generated or client-assigned)
+// Fields:
+//   - id: string (optional, must match completionId, immutable once set)
+//   - habitId: string (required, 1..120 chars)
+//   - dateKey: string (required, YYYY-MM-DD)
+//   - completed: bool (required)
+//   - completedAt: timestamp or ISO date string or null (optional)
+//   - createdAt: timestamp or ISO date string (optional, immutable once set)
+//   - updatedAt: timestamp or ISO date string (optional)
+//
+// Collection: users/{uid}/mealTemplates
+// Document ID: {templateId} (auto-generated or client-assigned)
+// Fields:
+//   - id: string (optional, must match templateId, immutable once set)
+//   - name: string (required, 1..120 chars)
+//   - category: string (required, 1..60 chars)
+//   - description: string (optional, <= 400 chars)
+//   - items: list (required, 1..50 items)
+//   - totalCalories: number (required, 0..15000)
+//   - totalProtein: number (required, 0..1000)
+//   - totalCarbs: number (required, 0..2000)
+//   - totalFat: number (required, 0..1000)
+//   - totalFibre: number (required, 0..300)
+//   - createdAt: timestamp or ISO date string (optional, immutable once set)
+//   - updatedAt: timestamp or ISO date string (optional)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -179,6 +261,42 @@ service cloud.firestore {
     // Validate an optional timestamp or ISO date string field
     function isValidOptionalTimestampOrDate(data, field) {
       return !(field in data) || isValidTimestampOrDateString(data[field]);
+    }
+
+    // Validate an optional nullable timestamp or ISO date string field
+    function isValidOptionalNullableTimestampOrDate(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             isValidTimestampOrDateString(data[field]);
+    }
+
+    // Validate an optional nullable YYYY-MM-DD date key field
+    function isValidOptionalNullableDateKey(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             isValidDateKey(data[field]);
+    }
+
+    // Validate an optional list with a maximum size
+    function isValidOptionalList(data, field, maxSize) {
+      return !(field in data) ||
+             (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    // Validate an optional boolean field
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    // Validate 24-hour HH:MM time string format
+    function isValidTimeHHMM(value) {
+      return value is string &&
+             value.matches("^([01]\\d|2[0-3]):[0-5]\\d$");
+    }
+
+    // Validate optional id field matching the document ID
+    function isValidOptionalId(data, docId) {
+      return !('id' in data) || (data.id is string && data.id == docId);
     }
 
     // ===============================================================
@@ -373,6 +491,204 @@ service cloud.firestore {
              isValidOptionalTimestampOrDate(data, 'updatedAt');
     }
 
+    // Validate /users/{uid}/dailyPlans/{planId} document
+    function isValidDailyPlan(data, planId) {
+      return hasOnlyAllowedFields([
+               'dateKey',
+               'customCategories',
+               'plannedCalories',
+               'plannedProtein',
+               'plannedCarbs',
+               'plannedFat',
+               'completedCount',
+               'pendingCount',
+               'skippedCount',
+               'rescheduledCount',
+               'totalCount',
+               'notes',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(['dateKey']) &&
+             isValidDateKey(planId) &&
+             isValidDateKey(data.dateKey) &&
+             data.dateKey == planId &&
+             isValidOptionalList(data, 'customCategories', 20) &&
+             isValidOptionalNumber(data, 'plannedCalories', 0, 25000) &&
+             isValidOptionalNumber(data, 'plannedProtein', 0, 2000) &&
+             isValidOptionalNumber(data, 'plannedCarbs', 0, 4000) &&
+             isValidOptionalNumber(data, 'plannedFat', 0, 2000) &&
+             isValidOptionalNumber(data, 'completedCount', 0, 100) &&
+             isValidOptionalNumber(data, 'pendingCount', 0, 100) &&
+             isValidOptionalNumber(data, 'skippedCount', 0, 100) &&
+             isValidOptionalNumber(data, 'rescheduledCount', 0, 100) &&
+             isValidOptionalNumber(data, 'totalCount', 0, 100) &&
+             isValidOptionalString(data, 'notes', 0, 500) &&
+             isValidOptionalTimestampOrDate(data, 'createdAt') &&
+             isValidOptionalTimestampOrDate(data, 'updatedAt');
+    }
+
+    // Validate /users/{uid}/dailyPlans/{planId}/tasks/{taskId} document
+    function isValidPlanTask(data, taskId) {
+      return hasOnlyAllowedFields([
+               'id',
+               'dateKey',
+               'title',
+               'category',
+               'scheduledTime',
+               'description',
+               'plannedItems',
+               'estimatedCalories',
+               'estimatedProtein',
+               'estimatedCarbs',
+               'estimatedFat',
+               'estimatedFibre',
+               'notes',
+               'status',
+               'rescheduledToDateKey',
+               'linkedFoodLogId',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'dateKey',
+               'title',
+               'category',
+               'scheduledTime',
+               'status'
+             ]) &&
+             isValidOptionalId(data, taskId) &&
+             isValidDateKey(data.dateKey) &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 140 &&
+             data.category is string &&
+             data.category.size() >= 1 &&
+             data.category.size() <= 60 &&
+             isValidTimeHHMM(data.scheduledTime) &&
+             isValidOptionalString(data, 'description', 0, 500) &&
+             isValidOptionalList(data, 'plannedItems', 50) &&
+             isValidOptionalNumber(data, 'estimatedCalories', 0, 15000) &&
+             isValidOptionalNumber(data, 'estimatedProtein', 0, 1000) &&
+             isValidOptionalNumber(data, 'estimatedCarbs', 0, 2000) &&
+             isValidOptionalNumber(data, 'estimatedFat', 0, 1000) &&
+             isValidOptionalNumber(data, 'estimatedFibre', 0, 300) &&
+             isValidOptionalString(data, 'notes', 0, 500) &&
+             data.status in ['pending', 'completed', 'skipped', 'rescheduled'] &&
+             isValidOptionalNullableDateKey(data, 'rescheduledToDateKey') &&
+             isValidOptionalNullableString(data, 'linkedFoodLogId', 0, 120) &&
+             isValidOptionalTimestampOrDate(data, 'createdAt') &&
+             isValidOptionalTimestampOrDate(data, 'updatedAt');
+    }
+
+    // Validate /users/{uid}/habits/{habitId} document
+    function isValidHabit(data, habitId) {
+      return hasOnlyAllowedFields([
+               'id',
+               'name',
+               'description',
+               'icon',
+               'preferredTime',
+               'active',
+               'recurrenceType',
+               'weekdays',
+               'isDefault',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'name',
+               'active',
+               'recurrenceType'
+             ]) &&
+             isValidOptionalId(data, habitId) &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 100 &&
+             isValidOptionalString(data, 'description', 0, 300) &&
+             isValidOptionalString(data, 'icon', 1, 40) &&
+             isValidOptionalNullableString(data, 'preferredTime', 0, 10) &&
+             data.active is bool &&
+             data.recurrenceType in ['daily', 'weekdays', 'custom'] &&
+             isValidOptionalList(data, 'weekdays', 7) &&
+             isValidOptionalBool(data, 'isDefault') &&
+             isValidOptionalTimestampOrDate(data, 'createdAt') &&
+             isValidOptionalTimestampOrDate(data, 'updatedAt');
+    }
+
+    // Validate /users/{uid}/habitCompletions/{completionId} document
+    function isValidHabitCompletion(data, completionId) {
+      return hasOnlyAllowedFields([
+               'id',
+               'habitId',
+               'dateKey',
+               'completed',
+               'completedAt',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'habitId',
+               'dateKey',
+               'completed'
+             ]) &&
+             isValidOptionalId(data, completionId) &&
+             data.habitId is string &&
+             data.habitId.size() >= 1 &&
+             data.habitId.size() <= 120 &&
+             isValidDateKey(data.dateKey) &&
+             data.completed is bool &&
+             isValidOptionalNullableTimestampOrDate(data, 'completedAt') &&
+             isValidOptionalTimestampOrDate(data, 'createdAt') &&
+             isValidOptionalTimestampOrDate(data, 'updatedAt');
+    }
+
+    // Validate /users/{uid}/mealTemplates/{templateId} document
+    function isValidMealTemplate(data, templateId) {
+      return hasOnlyAllowedFields([
+               'id',
+               'name',
+               'category',
+               'description',
+               'items',
+               'totalCalories',
+               'totalProtein',
+               'totalCarbs',
+               'totalFat',
+               'totalFibre',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'name',
+               'category',
+               'items',
+               'totalCalories',
+               'totalProtein',
+               'totalCarbs',
+               'totalFat',
+               'totalFibre'
+             ]) &&
+             isValidOptionalId(data, templateId) &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 120 &&
+             data.category is string &&
+             data.category.size() >= 1 &&
+             data.category.size() <= 60 &&
+             isValidOptionalString(data, 'description', 0, 400) &&
+             data.items is list &&
+             data.items.size() >= 1 &&
+             data.items.size() <= 50 &&
+             isNumberInRange(data.totalCalories, 0, 15000) &&
+             isNumberInRange(data.totalProtein, 0, 1000) &&
+             isNumberInRange(data.totalCarbs, 0, 2000) &&
+             isNumberInRange(data.totalFat, 0, 1000) &&
+             isNumberInRange(data.totalFibre, 0, 300) &&
+             isValidOptionalTimestampOrDate(data, 'createdAt') &&
+             isValidOptionalTimestampOrDate(data, 'updatedAt');
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -428,6 +744,66 @@ service cloud.firestore {
         allow create: if isOwner(uid) && isValidWeightLog(request.resource.data);
         allow update: if isOwner(uid) &&
                          isValidWeightLog(request.resource.data) &&
+                         isImmutableFieldUnchanged('createdAt');
+        allow delete: if isOwner(uid);
+      }
+
+      // Phase 3 daily plans keyed by YYYY-MM-DD
+      match /dailyPlans/{planId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+                         isValidDailyPlan(request.resource.data, planId);
+        allow update: if isOwner(uid) &&
+                         isValidDailyPlan(request.resource.data, planId) &&
+                         isImmutableFieldUnchanged('dateKey') &&
+                         isImmutableFieldUnchanged('createdAt');
+        allow delete: if isOwner(uid);
+
+        // Planned tasks within a daily plan
+        match /tasks/{taskId} {
+          allow read: if isOwner(uid);
+          allow create: if isOwner(uid) &&
+                           isValidPlanTask(request.resource.data, taskId);
+          allow update: if isOwner(uid) &&
+                           isValidPlanTask(request.resource.data, taskId) &&
+                           isImmutableFieldUnchanged('id') &&
+                           isImmutableFieldUnchanged('createdAt');
+          allow delete: if isOwner(uid);
+        }
+      }
+
+      // Phase 3 habit definitions
+      match /habits/{habitId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+                         isValidHabit(request.resource.data, habitId);
+        allow update: if isOwner(uid) &&
+                         isValidHabit(request.resource.data, habitId) &&
+                         isImmutableFieldUnchanged('id') &&
+                         isImmutableFieldUnchanged('createdAt');
+        allow delete: if isOwner(uid);
+      }
+
+      // Phase 3 habit completion records
+      match /habitCompletions/{completionId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+                         isValidHabitCompletion(request.resource.data, completionId);
+        allow update: if isOwner(uid) &&
+                         isValidHabitCompletion(request.resource.data, completionId) &&
+                         isImmutableFieldUnchanged('id') &&
+                         isImmutableFieldUnchanged('createdAt');
+        allow delete: if isOwner(uid);
+      }
+
+      // Phase 3 reusable meal templates
+      match /mealTemplates/{templateId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+                         isValidMealTemplate(request.resource.data, templateId);
+        allow update: if isOwner(uid) &&
+                         isValidMealTemplate(request.resource.data, templateId) &&
+                         isImmutableFieldUnchanged('id') &&
                          isImmutableFieldUnchanged('createdAt');
         allow delete: if isOwner(uid);
       }
