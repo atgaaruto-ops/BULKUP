@@ -1,0 +1,364 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — BULKUP Personal Nutrition Tracker
+// ===============================================================
+//
+// All application data is strictly private and scoped under /users/{uid}.
+// Only the authenticated owner (request.auth.uid == uid) may access their
+// own profile and subcollections. Listing /users is explicitly disallowed.
+//
+// Collection: users
+// Document ID: {uid} (Firebase Auth UID)
+// Fields:
+//   - displayName: string (required, 1..100 chars)
+//   - email: string (required, valid email format, <= 254 chars)
+//   - heightCm: number or null (optional, 50..300)
+//   - weightKg: number or null (optional, 20..400)
+//   - targetWeightKg: number or null (optional, 20..400)
+//   - dietaryPreference: string (optional, 1..40 chars, e.g. 'vegetarian', 'eggetarian', 'vegan', 'jain_vegetarian')
+//   - currency: string (optional, 1..10 chars)
+//   - dailyBudget: number or null (optional, 0..1000000)
+//   - dailyRoutine: string or null (optional, <= 1000 chars)
+//   - calorieGoal: number (optional on partial create/required for complete profile, 500..10000)
+//   - proteinGoalG: number (optional on partial create/required for complete profile, 10..500)
+//   - carbsGoalG: number (optional on partial create/required for complete profile, 10..1500)
+//   - fatGoalG: number (optional on partial create/required for complete profile, 10..500)
+//   - hydrationGoalMl: number (optional on partial create/required for complete profile, 500..10000)
+//   - notifications: map (optional, <= 20 keys)
+//   - createdAt: timestamp or ISO date string (optional, immutable once set)
+//   - updatedAt: timestamp or ISO date string (optional)
+//
+// Collection: users/{uid}/mealLogs
+// Document ID: {logId} (auto-generated or client-assigned)
+// Fields:
+//   - dateKey: string (required, YYYY-MM-DD)
+//   - mealType: string (required, enum: 'breakfast', 'lunch', 'evening_snack', 'dinner')
+//   - name: string (required, 1..160 chars)
+//   - servingSize: string (required, 0..80 chars)
+//   - calories: number (required, 0..10000)
+//   - proteinG: number (required, 0..1000)
+//   - carbsG: number (required, 0..1500)
+//   - fatG: number (required, 0..1000)
+//   - fiberG: number (optional, 0..300)
+//   - notes: string (optional, <= 500 chars)
+//   - rawText: string (optional, <= 500 chars)
+//   - source: string (optional, enum: 'manual', 'text')
+//   - createdAt: timestamp or ISO date string (optional, immutable once set)
+//   - updatedAt: timestamp or ISO date string (optional)
+//
+// Collection: users/{uid}/dailyMetrics
+// Document ID: {dateKey} (YYYY-MM-DD)
+// Fields:
+//   - dateKey: string (required, must match doc ID and YYYY-MM-DD, immutable)
+//   - hydrationMl: number (optional, 0..20000)
+//   - hydrationGoalMl: number (optional, 500..10000)
+//   - habits: map (optional, <= 50 keys; dynamic map value types should also be validated client-side as booleans)
+//   - updatedAt: timestamp or ISO date string (optional)
+//
+// Collection: users/{uid}/weightLogs
+// Document ID: {entryId} (auto-generated or client-assigned)
+// Fields:
+//   - dateKey: string (required, YYYY-MM-DD)
+//   - weightKg: number (required, 20..400)
+//   - note: string (optional, <= 300 chars)
+//   - createdAt: timestamp or ISO date string (optional, immutable once set)
+//   - updatedAt: timestamp or ISO date string (optional)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is from an authenticated user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the target user path
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // Check that the incoming document has all required fields
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Check that the incoming document contains only allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Prevent changing or deleting an immutable field once it exists
+    function isImmutableFieldUnchanged(field) {
+      return !(field in resource.data) ||
+             ((field in request.resource.data) &&
+              request.resource.data[field] == resource.data[field]);
+    }
+
+    // Validate YYYY-MM-DD date key format (format check only)
+    function isValidDateKey(value) {
+      return value is string &&
+             value.matches("^\\d{4}-\\d{2}-\\d{2}$");
+    }
+
+    // Validate email format and max length
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() > 3 &&
+             email.size() <= 254 &&
+             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Validate a Firestore timestamp or ISO 8601 date/datetime string
+    function isValidTimestampOrDateString(value) {
+      return value is timestamp ||
+             (value is string &&
+              value.size() > 0 &&
+              value.size() <= 40 &&
+              value.matches("^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:\\d{2})?)?$"));
+    }
+
+    // Validate a number within [minVal, maxVal]
+    function isNumberInRange(value, minVal, maxVal) {
+      return value is number && value >= minVal && value <= maxVal;
+    }
+
+    // Validate an optional number within [minVal, maxVal]
+    function isValidOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) || isNumberInRange(data[field], minVal, maxVal);
+    }
+
+    // Validate an optional nullable number within [minVal, maxVal]
+    function isValidOptionalNullableNumber(data, field, minVal, maxVal) {
+      return !(field in data) ||
+             data[field] == null ||
+             isNumberInRange(data[field], minVal, maxVal);
+    }
+
+    // Validate an optional string with length bounds
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             (data[field] is string &&
+              data[field].size() >= minLen &&
+              data[field].size() <= maxLen);
+    }
+
+    // Validate an optional nullable string with length bounds
+    function isValidOptionalNullableString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string &&
+              data[field].size() >= minLen &&
+              data[field].size() <= maxLen);
+    }
+
+    // Validate an optional timestamp or ISO date string field
+    function isValidOptionalTimestampOrDate(data, field) {
+      return !(field in data) || isValidTimestampOrDateString(data[field]);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    // Validate /users/{uid} profile document
+    function isValidUserProfile(data) {
+      return hasOnlyAllowedFields([
+               'displayName',
+               'email',
+               'heightCm',
+               'weightKg',
+               'targetWeightKg',
+               'dietaryPreference',
+               'currency',
+               'dailyBudget',
+               'dailyRoutine',
+               'calorieGoal',
+               'proteinGoalG',
+               'carbsGoalG',
+               'fatGoalG',
+               'hydrationGoalMl',
+               'notifications',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'displayName',
+               'email',
+               'calorieGoal',
+               'proteinGoalG',
+               'carbsGoalG',
+               'fatGoalG',
+               'hydrationGoalMl'
+             ]) &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 100 &&
+             isValidEmail(data.email) &&
+             isValidOptionalNullableNumber(data, 'heightCm', 50, 300) &&
+             isValidOptionalNullableNumber(data, 'weightKg', 20, 400) &&
+             isValidOptionalNullableNumber(data, 'targetWeightKg', 20, 400) &&
+             isValidOptionalString(data, 'dietaryPreference', 1, 40) &&
+             isValidOptionalString(data, 'currency', 1, 10) &&
+             isValidOptionalNullableNumber(data, 'dailyBudget', 0, 1000000) &&
+             isValidOptionalNullableString(data, 'dailyRoutine', 0, 1000) &&
+             isNumberInRange(data.calorieGoal, 500, 10000) &&
+             isNumberInRange(data.proteinGoalG, 10, 500) &&
+             isNumberInRange(data.carbsGoalG, 10, 1500) &&
+             isNumberInRange(data.fatGoalG, 10, 500) &&
+             isNumberInRange(data.hydrationGoalMl, 500, 10000) &&
+             (!('notifications' in data) || (data.notifications is map && data.notifications.size() <= 20)) &&
+             isValidOptionalTimestampOrDate(data, 'createdAt') &&
+             isValidOptionalTimestampOrDate(data, 'updatedAt');
+    }
+
+    // Validate /users/{uid}/mealLogs/{logId} document
+    function isValidMealLog(data) {
+      return hasOnlyAllowedFields([
+               'dateKey',
+               'mealType',
+               'name',
+               'servingSize',
+               'calories',
+               'proteinG',
+               'carbsG',
+               'fatG',
+               'fiberG',
+               'notes',
+               'rawText',
+               'source',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'dateKey',
+               'mealType',
+               'name',
+               'servingSize',
+               'calories',
+               'proteinG',
+               'carbsG',
+               'fatG'
+             ]) &&
+             isValidDateKey(data.dateKey) &&
+             data.mealType in ['breakfast', 'lunch', 'evening_snack', 'dinner'] &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 160 &&
+             data.servingSize is string &&
+             data.servingSize.size() <= 80 &&
+             isNumberInRange(data.calories, 0, 10000) &&
+             isNumberInRange(data.proteinG, 0, 1000) &&
+             isNumberInRange(data.carbsG, 0, 1500) &&
+             isNumberInRange(data.fatG, 0, 1000) &&
+             isValidOptionalNumber(data, 'fiberG', 0, 300) &&
+             isValidOptionalString(data, 'notes', 0, 500) &&
+             isValidOptionalString(data, 'rawText', 0, 500) &&
+             (!('source' in data) || data.source in ['manual', 'text']) &&
+             isValidOptionalTimestampOrDate(data, 'createdAt') &&
+             isValidOptionalTimestampOrDate(data, 'updatedAt');
+    }
+
+    // Validate /users/{uid}/dailyMetrics/{dateKey} document
+    // Note: Optional numeric/map fields allow merge-based partial creates & updates
+    // (e.g. logging hydration before toggling any habits for the day).
+    // Note: Firestore CEL cannot iterate dynamic map keys to enforce boolean values
+    // on every entry in `habits`; enforce boolean values in client/backend logic as well.
+    function isValidDailyMetrics(data, dateKey) {
+      return hasOnlyAllowedFields([
+               'dateKey',
+               'hydrationMl',
+               'hydrationGoalMl',
+               'habits',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(['dateKey']) &&
+             isValidDateKey(dateKey) &&
+             isValidDateKey(data.dateKey) &&
+             data.dateKey == dateKey &&
+             isValidOptionalNumber(data, 'hydrationMl', 0, 20000) &&
+             isValidOptionalNumber(data, 'hydrationGoalMl', 500, 10000) &&
+             (!('habits' in data) || (data.habits is map && data.habits.size() <= 50)) &&
+             isValidOptionalTimestampOrDate(data, 'updatedAt');
+    }
+
+    // Validate /users/{uid}/weightLogs/{entryId} document
+    function isValidWeightLog(data) {
+      return hasOnlyAllowedFields([
+               'dateKey',
+               'weightKg',
+               'note',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(['dateKey', 'weightKg']) &&
+             isValidDateKey(data.dateKey) &&
+             isNumberInRange(data.weightKg, 20, 400) &&
+             isValidOptionalString(data, 'note', 0, 300) &&
+             isValidOptionalTimestampOrDate(data, 'createdAt') &&
+             isValidOptionalTimestampOrDate(data, 'updatedAt');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{uid} {
+      // Allow owner to fetch their own profile; strictly deny collection listing
+      allow get: if isOwner(uid);
+      allow list: if false;
+
+      // Validate schema and ranges on both create and update
+      // (merge/updateDoc evaluations run against the merged resulting document)
+      allow create: if isOwner(uid) && isValidUserProfile(request.resource.data);
+      allow update: if isOwner(uid) &&
+                       isValidUserProfile(request.resource.data) &&
+                       isImmutableFieldUnchanged('createdAt');
+      allow delete: if isOwner(uid);
+
+      // Logged food items (supports owner queries with where/orderBy/limit)
+      match /mealLogs/{logId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidMealLog(request.resource.data);
+        allow update: if isOwner(uid) &&
+                         isValidMealLog(request.resource.data) &&
+                         isImmutableFieldUnchanged('createdAt');
+        allow delete: if isOwner(uid);
+      }
+
+      // Daily hydration and habit metrics keyed by YYYY-MM-DD
+      match /dailyMetrics/{dateKey} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+                         isValidDailyMetrics(request.resource.data, dateKey);
+        allow update: if isOwner(uid) &&
+                         isValidDailyMetrics(request.resource.data, dateKey) &&
+                         isImmutableFieldUnchanged('dateKey');
+        allow delete: if isOwner(uid);
+      }
+
+      // Weight history entries
+      match /weightLogs/{entryId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidWeightLog(request.resource.data);
+        allow update: if isOwner(uid) &&
+                         isValidWeightLog(request.resource.data) &&
+                         isImmutableFieldUnchanged('createdAt');
+        allow delete: if isOwner(uid);
+      }
+    }
+
+    // ===============================================================
+    // Default Deny All Other Paths
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
